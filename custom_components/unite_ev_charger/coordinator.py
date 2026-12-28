@@ -21,6 +21,10 @@ from typing import Any
 from . import registers as R
 from .const import (
     CONF_CONTROL_MODE,
+    CONF_DLB_CURRENT_L1,
+    CONF_DLB_CURRENT_L2,
+    CONF_DLB_CURRENT_L3,
+    CONF_DLB_ENABLED,
     CONF_FAILSAFE_CURRENT,
     CONF_FAILSAFE_TIMEOUT,
     CONF_GRID_PHASES,
@@ -53,9 +57,11 @@ from .const import (
     DEFAULT_REST_ENABLED,
     DEFAULT_REST_USERNAME,
     DOMAIN,
+    GRID_PHASES_3,
 )
 from . import control as ctrl
 from .control import effective_poll_interval
+from .phase_usage import missing_dlb_phases
 from .eventlog import EventLog
 from .evcc_watchdog import TRANSITION_LOST, TRANSITION_RECOVERED, EvccWatchdog, WATCHDOG_OFF
 from .rest_client import (
@@ -437,6 +443,29 @@ class WebastoCoordinator(DataUpdateCoordinator[WallboxData]):
             self.hass.async_create_task(
                 self._raise_repair("fix_failed", "fix_failed")
             )
+
+    async def async_check_dlb_config(self) -> None:
+        """Repair notice when DLB is on but the installation misses a sensor.
+
+        Existing entries may have DLB enabled with only L1 (that was allowed
+        before a three-phase connection required all three sensors). They keep
+        working with the old calculation until the missing sensors are added;
+        this only tells the user what to add.
+        """
+        o = self.entry.options
+        if not o.get(CONF_DLB_ENABLED, False):
+            await self._clear_repair("dlb_incomplete")
+            return
+        missing = missing_dlb_phases(
+            o.get(CONF_GRID_PHASES) or GRID_PHASES_3,
+            o.get(CONF_DLB_CURRENT_L1),
+            o.get(CONF_DLB_CURRENT_L2),
+            o.get(CONF_DLB_CURRENT_L3),
+        )
+        if missing:
+            await self._raise_repair("dlb_incomplete", "dlb_incomplete")
+        else:
+            await self._clear_repair("dlb_incomplete")
 
     def reset_fix_failures(self) -> None:
         if self._session_fix_failures:

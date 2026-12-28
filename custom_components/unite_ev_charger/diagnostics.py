@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.loader import async_get_integration
 
 from . import control as ctrl
 from .const import (
@@ -18,7 +19,6 @@ from .const import (
     DOMAIN,
     PHASE_1P,
     PHASE_3P,
-    integration_version,
 )
 from .coordinator import WebastoCoordinator
 
@@ -37,9 +37,10 @@ async def async_get_config_entry_diagnostics(
     coordinator: WebastoCoordinator = hass.data[DOMAIN][entry.entry_id]
     controller = coordinator.controller
     data = coordinator.data
+    integration = await async_get_integration(hass, DOMAIN)
 
     out: dict[str, Any] = {
-        "version": integration_version(),
+        "version": integration.version,
         "entry": {
             "data": async_redact_data(dict(entry.data), TO_REDACT),
             "options": async_redact_data(dict(entry.options), TO_REDACT),
@@ -76,6 +77,12 @@ async def async_get_config_entry_diagnostics(
             "available_surplus_w": controller.available_surplus_w,
             "requested_phase": controller.requested_phase,
             "dlb_block_reason": controller._dlb_block_reason,
+            "dlb_phases_in_use": controller.dlb_phases_in_use,
+            "dlb_phases_learned": (
+                sorted(controller._phase_usage.used)
+                if controller._phase_usage.used is not None
+                else None
+            ),
             "recovery_status": controller.recovery_status,
             "recovery_active": controller.recovery_active,
             "recovery_remaining_s": controller.recovery_remaining_s,

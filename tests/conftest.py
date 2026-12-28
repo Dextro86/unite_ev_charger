@@ -109,6 +109,7 @@ for _name in (
     "safety",
     "rest_client",
     "evcc_watchdog",
+    "phase_usage",
     "controller",
     "phase",
     "coordinator",

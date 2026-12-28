@@ -299,9 +299,11 @@ over HTTP. If the JSON API is present but has no restart endpoint on that
 firmware, it automatically falls back to the webconfig reset — so it works
 across Unite variants.
 
-It performs a **hard reset** (restart immediately, regardless of state), so it
-is the same on every firmware. Note that this **interrupts an active charging
-session** — it's meant as a deliberate manual action.
+It performs a **hard reset** (restart immediately, regardless of state), which
+**interrupts an active charging session** — it's meant as a deliberate manual
+action. The webconfig hard reset was verified on a Webasto Unite with firmware
+3.187.0: the charger restarted and came back on its own, and the web UI, Modbus
+and the integration reconnected without intervention.
 
 It is **opt-in**: enable it under *Settings → Web UI* and enter the web-UI
 username (usually `admin`) and password; only then do the restart controls

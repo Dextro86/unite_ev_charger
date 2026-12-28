@@ -115,6 +115,7 @@ from .evcc_watchdog import (
     async_probe_evcc_api,
 )
 from .modbus import WebastoModbus, WebastoModbusError
+from .phase_usage import missing_dlb_phases
 from .rest_client import UniteRestAuthError, UniteRestError, async_build_rest_client
 from .units import ENERGY_UNITS
 
@@ -485,11 +486,30 @@ class UniteOptionsFlow(OptionsFlow):
         return False
 
     # -- charge settings ----------------------------------------------------
+    def _dlb_sensors_missing(self, grid_phases: str, values: dict[str, Any]) -> list[int]:
+        """DLB phase sensors the installation requires but values lacks.
+
+        Only when DLB is switched on: with DLB off no grid sensor is needed.
+        """
+        if not values.get(CONF_DLB_ENABLED):
+            return []
+        return missing_dlb_phases(
+            grid_phases,
+            values.get(CONF_DLB_CURRENT_L1),
+            values.get(CONF_DLB_CURRENT_L2),
+            values.get(CONF_DLB_CURRENT_L3),
+        )
+
     async def async_step_charge(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             if user_input[CONF_MIN_CURRENT] > user_input[CONF_MAX_CURRENT]:
                 errors["base"] = "min_above_max"
+            grid = user_input.get(CONF_GRID_PHASES, self._default_grid_phases())
+            missing = self._dlb_sensors_missing(grid, self.options)
+            if missing:
+                # A three-phase connection with DLB on needs L2 and L3 too.
+                errors["base"] = f"dlb_needs_l{missing[0]}"
             else:
                 self.options.update(user_input)
                 return await self.async_step_init()
@@ -603,8 +623,10 @@ class UniteOptionsFlow(OptionsFlow):
     async def async_step_dlb(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            if user_input.get(CONF_DLB_ENABLED) and not user_input.get(CONF_DLB_CURRENT_L1):
-                errors["base"] = "dlb_needs_l1"
+            grid = self.options.get(CONF_GRID_PHASES) or self._default_grid_phases()
+            missing = self._dlb_sensors_missing(grid, user_input)
+            if missing:
+                errors["base"] = f"dlb_needs_l{missing[0]}"
             else:
                 self.options.update(user_input)
                 return await self.async_step_init()

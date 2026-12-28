@@ -53,6 +53,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.debug("Could not start the evcc watchdog", exc_info=True)
     await coordinator.async_config_entry_first_refresh()
 
+    # Tell the user when DLB lacks a phase sensor their installation requires
+    # (legacy configs keep the old calculation). Never fails setup.
+    try:
+        await coordinator.async_check_dlb_config()
+    except Exception:  # noqa: BLE001 - support UX only
+        _LOGGER.debug("Could not check DLB sensor configuration", exc_info=True)
+
     await _async_maybe_repair_unique_id(hass, entry, coordinator)
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator

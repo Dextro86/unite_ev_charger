@@ -31,6 +31,7 @@ from .const import (
     CONF_DLB_MARGIN_A,
     CONF_EXPORT_SENSOR,
     CONF_GRID_EXPORT_NEGATIVE,
+    CONF_GRID_PHASES,
     CONF_GRID_POWER_SENSOR,
     CONF_IMPORT_SENSOR,
     CONF_MAIN_FUSE_A,
@@ -61,6 +62,7 @@ from .const import (
     DLB_SENSOR_MAX_AGE_S,
     DEFAULT_PHASE_PREFERENCE,
     DEFAULT_PHASE_SWITCHING,
+    GRID_PHASES_3,
     METER_DSMR,
     METER_NONE,
     METER_SIGNED_GRID,
@@ -88,6 +90,7 @@ from .inputs import read_current_a, read_power_w
 from .modbus import WebastoModbusError
 from .models import WallboxData
 from .phase import PhaseRecoveryMixin
+from .phase_usage import PhaseUsage, dlb_config_complete, required_dlb_phases
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -115,6 +118,7 @@ class ControlConfig:
     dlb_l3: str | None
     phase_switching: bool
     phase_switch_dwell: int
+    grid_phases: str
     phase_recovery_enabled: bool
     phase_recovery_observe: int
     phase_recovery_dwell: int
@@ -144,6 +148,7 @@ class ControlConfig:
             dlb_l3=o.get(CONF_DLB_CURRENT_L3),
             phase_switching=bool(o.get(CONF_PHASE_SWITCHING, DEFAULT_PHASE_SWITCHING)),
             phase_switch_dwell=int(o.get(CONF_PHASE_SWITCH_DWELL, DEFAULT_PHASE_SWITCH_DWELL_S)),
+            grid_phases=str(o.get(CONF_GRID_PHASES) or GRID_PHASES_3),
             phase_recovery_enabled=bool(
                 o.get(CONF_PHASE_RECOVERY_ENABLED, DEFAULT_PHASE_RECOVERY_ENABLED)
             ),
@@ -184,6 +189,10 @@ class ChargeControl(PhaseRecoveryMixin):
         self._last_switch: float | None = None
         # Current to resume to when re-enabled in external mode.
         self._ext_resume_current: int = self.cfg.max_current
+
+        # Active-phase DLB: learns from the charger's channel currents which
+        # phases the car really uses. Unknown at session start = all phases.
+        self._phase_usage = PhaseUsage()
 
         # Optional adaptive 1->3 phase recovery.
         self._recovery_task: asyncio.Task | None = None
@@ -389,6 +398,7 @@ class ChargeControl(PhaseRecoveryMixin):
         if phase_raw == desired_raw:
             return  # reset default already matches -> no write, no CP blip
         await self.coordinator.client.write_register(R.PHASE_SWITCH, desired_raw)
+        self._phase_usage.note_switch(3 if desired_raw == 1 else 1)
         if context == "session":
             self._record(
                 "phase_reassert_session",
@@ -449,6 +459,7 @@ class ChargeControl(PhaseRecoveryMixin):
             self._recovery_attempted = False
             self._downshift_attempted = False
             self._guard_mismatches = 0
+            self._phase_usage.reset()
             reset = getattr(self.coordinator, "reset_fix_failures", None)
             if reset is not None:
                 reset()
@@ -508,6 +519,7 @@ class ChargeControl(PhaseRecoveryMixin):
             voltage=voltage,
             limits=limits,
         )
+        self._observe_phase_usage(data)
         dlb_cap = self._dlb_cap(data)
         setpoint = ctrl.finalize_a(
             target,
@@ -655,6 +667,7 @@ class ChargeControl(PhaseRecoveryMixin):
         value = 1 if phases == 3 else 0
         try:
             await self.coordinator.client.write_register(R.PHASE_SWITCH, value)
+            self._phase_usage.note_switch(phases)
             self._record("405_write", f"{who} {phases}P (reg={value})")
             _LOGGER.info("Switched charging to %s phase(s)", phases)
         except WebastoModbusError as err:
@@ -685,30 +698,80 @@ class ChargeControl(PhaseRecoveryMixin):
             return ctrl.available_surplus_w(export, data.active_power_w), True
         return 0.0, False
 
+    @property
+    def _dlb_phases_complete(self) -> bool:
+        """Whether DLB has every phase sensor its installation requires."""
+        return dlb_config_complete(
+            self.cfg.grid_phases,
+            self.cfg.dlb_l1,
+            self.cfg.dlb_l2,
+            self.cfg.dlb_l3,
+        )
+
+    @property
+    def dlb_phases_in_use(self) -> list[int] | None:
+        """Phases the DLB limit currently counts (for diagnostics)."""
+        if not self.cfg.dlb_enabled:
+            return None
+        install = required_dlb_phases(self.cfg.grid_phases)
+        configured = [
+            phase
+            for phase, sid in ((1, self.cfg.dlb_l1), (2, self.cfg.dlb_l2), (3, self.cfg.dlb_l3))
+            if sid and phase in install
+        ]
+        return sorted(self._phase_usage.phases_for_cap(configured))
+
+    def _observe_phase_usage(self, data: WallboxData) -> None:
+        """Teach DLB which phases the car really uses (complete config only)."""
+        if not (self.cfg.dlb_enabled and self._dlb_phases_complete):
+            return
+        self._phase_usage.observe(
+            (data.current_l1_a, data.current_l2_a, data.current_l3_a),
+            charging=data.charging,
+            commanded_a=(self._last_setpoint if self.charging_enabled else 0),
+            recovery=self.recovery_active,
+        )
+
     def _dlb_cap(self, data: WallboxData) -> float | None:
         """The DLB ceiling, or 0 A when the inputs cannot be trusted.
 
-        DLB's only job is to keep every phase under the main fuse, so it must
-        fail CLOSED: missing, stale or implausible grid data is not evidence of
-        available headroom. Every sensor the user configured must produce a
-        fresh, plausible reading - a partial picture could hand out room on a
-        phase we cannot see.
+        DLB's only job is to keep the charged phases under the main fuse, so
+        it must fail CLOSED: missing, stale or implausible grid data is not
+        evidence of available headroom. With a complete phase configuration it
+        only counts the phases the car is actually using (learned from the
+        charger's channel currents); an unknown or changing set means all
+        configured phases.
         """
         if not self.cfg.dlb_enabled:
             return None
         pairs = (
-            (self.cfg.dlb_l1, data.current_l1_a, "L1"),
-            (self.cfg.dlb_l2, data.current_l2_a, "L2"),
-            (self.cfg.dlb_l3, data.current_l3_a, "L3"),
+            (self.cfg.dlb_l1, data.current_l1_a, "L1", 1),
+            (self.cfg.dlb_l2, data.current_l2_a, "L2", 2),
+            (self.cfg.dlb_l3, data.current_l3_a, "L3", 3),
         )
-        configured = [(sid, amps, name) for sid, amps, name in pairs if sid]
+        configured = [(sid, amps, name, phase) for sid, amps, name, phase in pairs if sid]
         if not configured:
             return self._dlb_blocked("no grid-current sensor is configured")
+
+        # Active-phase DLB. Only with every required sensor present; an
+        # incomplete (legacy) configuration keeps the old calculation over the
+        # sensors it has, unchanged.
+        if self._dlb_phases_complete:
+            install = required_dlb_phases(self.cfg.grid_phases)
+            installed = [p for p in configured if p[3] in install]
+            if not installed:
+                return self._dlb_blocked("no DLB phase sensor matches this installation")
+            allowed = self._phase_usage.phases_for_cap([p[3] for p in installed])
+            selected = [p for p in installed if p[3] in allowed]
+            if not selected:
+                return self._dlb_blocked("no monitored phase in use")
+        else:
+            selected = configured
 
         plausible_max = max(DLB_PLAUSIBLE_CURRENT_FLOOR_A, self.cfg.main_fuse_a * 2.0)
         grid_a: list[float] = []
         charger_a: list[float] = []
-        for sensor_id, charger_current, name in configured:
+        for sensor_id, charger_current, name, _phase in selected:
             amps = read_current_a(self.hass, sensor_id, max_age_s=DLB_SENSOR_MAX_AGE_S)
             if amps is None:
                 return self._dlb_blocked(f"{name} grid-current sensor is unavailable or stale")

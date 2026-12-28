@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from uec.const import integration_version
 from uec.controller import ChargeControl
 from uec.eventlog import MAX_EVENTS, EventLog
 from uec.models import WallboxData
@@ -53,11 +52,6 @@ def test_eventlog_phase_events_survive_system_flood() -> None:
     assert "405_write" in kinds
     # System bucket keeps only its own newest.
     assert len(log) == 1 + MAX_EVENTS
-
-
-# --- integration version (diagnostics content) ------------------------------
-def test_integration_version_reads_manifest() -> None:
-    assert integration_version() == "0.2.4"
 
 
 # --- controller records into the coordinator's log --------------------------

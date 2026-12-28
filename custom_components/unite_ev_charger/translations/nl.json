@@ -241,8 +241,8 @@
         },
         "data_description": {
           "host": "Bijv. 192.168.1.50. Te vinden in je router of in de web-UI van de lader.",
-          "port": "Standaard 502 \u2014 alleen wijzigen als je hem op de lader zelf hebt veranderd.",
-          "unit_id": "Standaard 255 \u2014 alleen wijzigen als de lader niet reageert."
+          "port": "Standaard 502 — alleen wijzigen als je hem op de lader zelf hebt veranderd.",
+          "unit_id": "Standaard 255 — alleen wijzigen als de lader niet reageert."
         }
       },
       "charge": {
@@ -271,7 +271,7 @@
       },
       "meter": {
         "title": "Stroommeter",
-        "description": "Hiermee ziet de lader hoeveel zonnestroom er over is. Dit gebruikt hij voor zonnestroom-laden én voor de hoofdzekering-bewaking.",
+        "description": "Hiermee ziet de lader hoeveel zonnestroom er over is. Dit gebruikt hij voor zonnestroom-laden.",
         "data": {
           "meter_model": "Welke meter heb je?"
         }
@@ -401,7 +401,9 @@
       "invalid_auth": "Ongeldige web-UI gebruikersnaam of wachtwoord.",
       "rest_cannot_connect": "Kan de web-UI van de lader niet bereiken. Controleer of die aan en bereikbaar is.",
       "evcc_unreachable": "Dat adres antwoordt niet als evcc. Controleer adres en poort; de reden staat hierboven.",
-      "mqtt_no_topic": "Vul het MQTT-topic in waarop evcc publiceert, normaal evcc/updated."
+      "mqtt_no_topic": "Vul het MQTT-topic in waarop evcc publiceert, normaal evcc/updated.",
+      "dlb_needs_l2": "Bij een 3-fase aansluiting heeft DLB ook de L2-netstroomsensor nodig.",
+      "dlb_needs_l3": "Bij een 3-fase aansluiting heeft DLB ook de L3-netstroomsensor nodig."
     }
   },
   "selector": {
@@ -428,7 +430,7 @@
     },
     "meter_model": {
       "options": {
-        "none": "Geen — geen zonladen, geen zekeringbewaking",
+        "none": "Geen — geen zonnestroom-laden",
         "signed_grid": "HomeWizard P1 / netvermogen",
         "dsmr": "DSMR (import + export)",
         "surplus": "Kant-en-klare overschot-sensor"
@@ -453,6 +455,10 @@
     "evcc_lost": {
       "title": "evcc is stil — laden begrensd",
       "description": "Geen levensteken van evcc, dus het laden is begrensd op de noodstroom. Controleer of evcc draait en bereikbaar is; zodra evcc terug is verdwijnt dit vanzelf."
+    },
+    "dlb_incomplete": {
+      "title": "DLB mist een fasesensor",
+      "description": "DLB staat aan, maar niet elke fase van de 3-fase aansluiting heeft een netstroomsensor. Tot de ontbrekende sensor(s) zijn toegevoegd onder Configureren → Hoofdzekering bewaken (DLB), blijft DLB de oude berekening over alleen de geconfigureerde sensoren gebruiken. Bij een 3-fase aansluiting zijn L1, L2 en L3 alle drie verplicht."
     }
   }
 }
