@@ -3,7 +3,8 @@
 # Runs the test suite weekly (and on demand) with the LATEST pymodbus/pytest
 # instead of pinned versions. If pymodbus ships a breaking change, this goes
 # red ~1-2 weeks before end users hit it through a Home Assistant upgrade.
-# Green runs are silent; a red run mails the repo owner via GitHub.
+# A second job runs the minimum supported pymodbus (3.8) so the manifest's
+# floor stays honest. Green runs are silent; a red run mails the repo owner.
 name: compat
 
 on:
@@ -24,5 +25,17 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install latest dependencies
         run: pip install pymodbus aiohttp pytest voluptuous
+      - name: Run test suite
+        run: python -m pytest tests/ -q
+
+  pytest-min-pymodbus:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install minimum supported pymodbus
+        run: pip install "pymodbus==3.8.0" aiohttp pytest voluptuous
       - name: Run test suite
         run: python -m pytest tests/ -q

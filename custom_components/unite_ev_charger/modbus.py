@@ -16,7 +16,6 @@ from typing import Any, Callable
 
 from pymodbus.client import AsyncModbusTcpClient
 from pymodbus.exceptions import ModbusException
-from pymodbus.pdu import ExceptionResponse
 
 from .registers import RegType, RegisterDef, decode_scalar, encode_scalar
 
@@ -131,7 +130,7 @@ class WebastoModbus:
                     self.stats.timeouts += 1
                 self.stats.last_error = str(err)
                 return OptionalReadResult(value=None, transport_error=True)
-            if resp is None or isinstance(resp, ExceptionResponse) or resp.isError():
+            if resp is None or resp.isError():
                 # Clean protocol refusal (e.g. illegal address): the wallbox is
                 # alive, it just does not serve this register.
                 self.stats.read_failures += 1
@@ -233,7 +232,10 @@ class WebastoModbus:
 
     @staticmethod
     def _raise_for_error(resp: Any, what: str) -> None:
-        if resp is None or isinstance(resp, ExceptionResponse) or resp.isError():
+        # isError() is the version-stable way to spot a Modbus exception PDU:
+        # pymodbus < 3.17 returns ExceptionResponse, 3.17+ returns PDUexception
+        # (and ExceptionResponse is no longer importable from pymodbus.pdu).
+        if resp is None or resp.isError():
             raise WebastoModbusError(f"Modbus error during {what}: {resp}")
 
     def _mark_ok(self) -> None:
