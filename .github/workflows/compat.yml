@@ -23,6 +23,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install latest dependencies
-        run: pip install pymodbus aiohttp pytest
+        run: pip install pymodbus aiohttp pytest voluptuous
       - name: Run test suite
         run: python -m pytest tests/ -q
